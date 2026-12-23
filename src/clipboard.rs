@@ -191,14 +191,31 @@ pub fn is_file_url_set_by_rustdesk(url: &Vec<String>) -> bool {
     url.iter()
         .next()
         .map(|s| {
-            for prefix in &["file:///tmp/.rustdesk_", "//tmp/.rustdesk_"] {
-                if s.starts_with(prefix) {
-                    return s[prefix.len()..].parse::<uuid::Uuid>().is_ok();
-                }
-            }
-            false
+            // `.rustdesk_<uuid>` in the per-user temporary folder, see `placeholder_dir()`.
+            s.rsplit('/')
+                .next()
+                .and_then(|name| name.strip_prefix(".rustdesk_"))
+                .map_or(false, |id| id.parse::<uuid::Uuid>().is_ok())
         })
         .unwrap_or(false)
+}
+
+#[cfg(all(test, feature = "unix-file-copy-paste", target_os = "macos"))]
+mod placeholder_url_tests {
+    use super::is_file_url_set_by_rustdesk;
+
+    #[test]
+    fn placeholder_in_user_temp_dir_is_not_synced_back() {
+        let url = format!(
+            "file:////var/folders/ab/cd/T/.rustdesk_{}",
+            uuid::Uuid::new_v4()
+        );
+        assert!(is_file_url_set_by_rustdesk(&vec![url.clone()]));
+        assert!(is_file_url_set_by_rustdesk(&vec![url[7..].to_string()]));
+        assert!(!is_file_url_set_by_rustdesk(&vec![
+            "file:///Users/me/report.pdf".to_string()
+        ]));
+    }
 }
 
 #[cfg(feature = "unix-file-copy-paste")]
@@ -368,10 +385,8 @@ fn append_owner_marker(mut data: Vec<ClipboardData>, side: ClipboardSide) -> Vec
 //
 // Windows needs no filter: a format exists once on its clipboard, so the PNG only replaces the
 // `image/png` written from the RGBA, and the RGBA still provides the CF_DIBV5 that many apps
-// read alone. On macOS arboard writes two pasteboard items and some apps paste both, but
-// keeping one loses data: the pasteboard does not derive `public.png` from the RGBA's TIFF,
-// and the PNG alone has no per-item `public.tiff` and may be broken or another image, since the
-// sender reads the two separately. Writing both into one item needs arboard.
+// read alone. macOS needs none either: arboard writes an RGBA and a complete PNG of the same
+// size into one pasteboard item, so apps paste the image once.
 #[cfg(target_os = "linux")]
 fn keep_first_image(data: &mut Vec<ClipboardData>) {
     let mut seen = false;
